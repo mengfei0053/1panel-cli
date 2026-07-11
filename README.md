@@ -67,6 +67,63 @@ brew install mengfei0053/tap/onepanel-cli
 Formula 的名称必须以字母开头，因此安装包名是 `onepanel-cli`；安装后的命令仍为
 `1panel-cli`。每次成功发布 `v*` Release 后，发布工作流会自动更新 Tap 中的 Formula。
 
+### APT（Debian / Ubuntu）
+
+发布完成后，Debian、Ubuntu 及其衍生发行版可通过 APT 安装。以下命令仅导入本项目的
+仓库签名公钥，并使用 `signed-by` 限制该密钥的信任范围；不要使用已废弃的 `apt-key`：
+
+```bash
+curl -fsSL https://mengfei0053.github.io/1panel-cli/1panel-cli-archive-keyring.asc \
+  | sudo gpg --dearmor -o /usr/share/keyrings/1panel-cli-archive-keyring.gpg
+
+sudo tee /etc/apt/sources.list.d/1panel-cli.list >/dev/null <<'EOF'
+deb [signed-by=/usr/share/keyrings/1panel-cli-archive-keyring.gpg] https://mengfei0053.github.io/1panel-cli stable main
+EOF
+
+sudo apt update
+sudo apt install 1panel-cli
+```
+
+升级与卸载：
+
+```bash
+sudo apt update
+sudo apt upgrade  # 或：sudo apt install --only-upgrade 1panel-cli
+
+sudo apt remove 1panel-cli
+sudo rm /etc/apt/sources.list.d/1panel-cli.list
+sudo rm /usr/share/keyrings/1panel-cli-archive-keyring.gpg
+```
+
+#### 维护者：配置 APT 仓库签名
+
+Release workflow 会使用 `aptly` 将 Linux `amd64` 和 `arm64` 的 `.deb` 包发布到
+`gh-pages` 分支，GitHub Pages 会提供公开 APT 源。启用前，请在仓库 **Settings → Pages**
+中选择 **Deploy from a branch**，并将来源设置为 `gh-pages` 分支的 `/ (root)` 目录。
+
+生成一个仅用于 APT 仓库的专用 GPG 签名密钥；不要复用个人主密钥，也不要将私钥提交到
+仓库或保存在发布服务器上。例如，可在受信任的本地机器执行：
+
+```bash
+gpg --quick-generate-key "1panel-cli APT Archive <apt@users.noreply.github.com>" future-default sign 2y
+KEY_ID="<生成后的完整指纹>"
+
+# 仅将下面两项放入 GitHub Actions secrets，切勿提交或打印私钥。
+gpg --armor --export-secret-keys "$KEY_ID" | base64 | tr -d '\n'
+gpg --armor --export "$KEY_ID"
+```
+
+在仓库 **Settings → Secrets and variables → Actions** 创建以下 repository secrets：
+
+- `APT_GPG_PRIVATE_KEY`：上一命令输出的 Base64 私钥。
+- `APT_GPG_KEY_ID`：签名密钥的完整指纹。
+- `APT_GPG_PASSPHRASE`：创建该密钥时设置的口令。
+
+公开公钥会由发布工作流写入 APT 源根目录的
+`1panel-cli-archive-keyring.asc`。私钥和口令绝不能输出到 workflow 日志、Issue 或提交。
+发布后应在一台干净的 Debian 或 Ubuntu 环境中执行上述安装命令，确认 `apt update` 未报告
+签名错误且 `1panel-cli --version` 显示预期版本。
+
 #### 维护者：配置 Tap 更新凭据
 
 自动更新使用跨仓库的 GitHub Fine-grained personal access token。创建一个仅授权
@@ -231,7 +288,8 @@ go run . --help
 ```
 
 CI 会执行 `go vet ./...`、`go test ./...`，并构建 Linux、macOS、Windows 的
-`amd64` 与 `arm64` 二进制。
+`amd64` 与 `arm64` 二进制。发布工作流还会为 Linux `amd64`、`arm64` 生成 `.deb` 包，并在
+配置 APT 签名凭据后将其发布为 GitHub Pages 托管的 APT 仓库。
 
 ## 安全注意事项
 
