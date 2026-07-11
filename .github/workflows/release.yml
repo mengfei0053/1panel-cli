@@ -209,12 +209,15 @@ jobs:
             "gpgDisableVerify": false
           }
           EOF
-          export APTLY_CONFIG="$APTLY_HOME.conf"
-          aptly repo create -component=main -distribution=stable 1panel-cli
-          aptly repo add 1panel-cli packages/*.deb
+          config="-config=$APTLY_HOME.conf"
+          aptly "$config" repo create \
+            -component=main \
+            -distribution=stable \
+            1panel-cli
+          aptly "$config" repo add 1panel-cli packages/*.deb
           snapshot="1panel-cli-${{ steps.ver.outputs.version }}"
-          aptly snapshot create "$snapshot" from repo 1panel-cli
-          aptly publish snapshot \
+          aptly "$config" snapshot create "$snapshot" from repo 1panel-cli
+          aptly "$config" publish snapshot \
             -batch \
             -gpg-key="$APT_GPG_KEY_ID" \
             -passphrase="$APT_GPG_PASSPHRASE" \
