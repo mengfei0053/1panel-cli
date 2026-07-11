@@ -40,6 +40,34 @@ GitHub Release 会为 Linux、macOS 和 Windows 构建 `amd64` 与 `arm64` 版�
 [Releases](https://github.com/mengfei0053/1panel-cli/releases) 下载与系统和架构相符的归档，
 解压后执行二进制文件。
 
+### Homebrew
+
+macOS 和 Linux 用户可通过维护的 Homebrew Tap 安装：
+
+```bash
+brew tap mengfei0053/tap
+brew install onepanel-cli
+```
+
+也可以直接安装：
+
+```bash
+brew install mengfei0053/tap/onepanel-cli
+```
+
+Formula 的名称必须以字母开头，因此安装包名是 `onepanel-cli`；安装后的命令仍为
+`1panel-cli`。每次成功发布 `v*` Release 后，发布工作流会自动更新 Tap 中的 Formula。
+
+#### 维护者：配置 Tap 更新凭据
+
+自动更新使用跨仓库的 GitHub Fine-grained personal access token。创建一个仅授权
+`mengfei0053/homebrew-tap` 的 token，并授予 **Contents: Read and write** 权限；然后在
+`mengfei0053/1panel-cli` 的 **Settings → Secrets and variables → Actions** 中创建名为
+`HOMEBREW_TAP_TOKEN` 的 repository secret。
+
+不要将 token 写入仓库、workflow 文件、终端日志或 Issue。未配置该 secret 时，发布流程会在
+Tap 更新 job 中明确失败，防止发布成功但 Formula 没有同步更新。
+
 ## 快速开始
 
 ### 1. 配置 1Panel 认证信息
