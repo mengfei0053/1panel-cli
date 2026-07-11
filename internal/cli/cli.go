@@ -13,13 +13,21 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func NewRootCommand(configDir string) *cobra.Command {
+func NewRootCommand(configDir, version string) *cobra.Command {
+	var showVersion bool
 	cmd := &cobra.Command{
 		Use:           "1panel-cli",
 		Short:         "1Panel command line helper",
 		SilenceUsage:  true,
 		SilenceErrors: true,
+		Args:          cobra.NoArgs,
+		Run: func(cmd *cobra.Command, args []string) {
+			if showVersion {
+				fmt.Fprintf(cmd.OutOrStdout(), "1panel-cli %s\n", version)
+			}
+		},
 	}
+	cmd.Flags().BoolVarP(&showVersion, "version", "v", false, "显示版本信息")
 	cmd.AddCommand(newAuthCommand(configDir))
 	cmd.AddCommand(newStatusCommand(configDir))
 	cmd.AddCommand(newComposeCommand(configDir))

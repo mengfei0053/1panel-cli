@@ -8,7 +8,7 @@ import (
 
 func TestAuthPromptsForAddressAndTokenThenSavesConfig(t *testing.T) {
 	dir := t.TempDir()
-	cmd := NewRootCommand(dir)
+	cmd := NewRootCommand(dir, "test")
 	cmd.SetArgs([]string{"auth"})
 	cmd.SetIn(strings.NewReader("https://panel.example.com\nsecret-token\n"))
 	out := &bytes.Buffer{}
@@ -31,8 +31,27 @@ func TestAuthPromptsForAddressAndTokenThenSavesConfig(t *testing.T) {
 	}
 }
 
+func TestVersionFlagsPrintVersion(t *testing.T) {
+	for _, args := range [][]string{{"--version"}, {"-v"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			cmd := NewRootCommand(t.TempDir(), "v1.2.3")
+			cmd.SetArgs(args)
+			out := &bytes.Buffer{}
+			cmd.SetOut(out)
+			cmd.SetErr(out)
+
+			if err := cmd.Execute(); err != nil {
+				t.Fatalf("Execute() error = %v", err)
+			}
+			if got, want := out.String(), "1panel-cli v1.2.3\n"; got != want {
+				t.Fatalf("version output = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestStatusReportsNotLoggedInWhenConfigMissing(t *testing.T) {
-	cmd := NewRootCommand(t.TempDir())
+	cmd := NewRootCommand(t.TempDir(), "test")
 	cmd.SetArgs([]string{"status"})
 	out := &bytes.Buffer{}
 	cmd.SetOut(out)
@@ -48,7 +67,7 @@ func TestStatusReportsNotLoggedInWhenConfigMissing(t *testing.T) {
 
 func TestStatusReportsCurrentLoginState(t *testing.T) {
 	dir := t.TempDir()
-	auth := NewRootCommand(dir)
+	auth := NewRootCommand(dir, "test")
 	auth.SetArgs([]string{"auth"})
 	auth.SetIn(strings.NewReader("https://panel.example.com\nsecret-token\n"))
 	auth.SetOut(&bytes.Buffer{})
@@ -56,7 +75,7 @@ func TestStatusReportsCurrentLoginState(t *testing.T) {
 		t.Fatalf("auth Execute() error = %v", err)
 	}
 
-	cmd := NewRootCommand(dir)
+	cmd := NewRootCommand(dir, "test")
 	cmd.SetArgs([]string{"status"})
 	out := &bytes.Buffer{}
 	cmd.SetOut(out)
