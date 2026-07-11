@@ -20,7 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+          ref: ${{ inputs.tag || github.ref }}
       - uses: actions/setup-go@v5
         with:
           go-version: '1.22'
@@ -51,7 +51,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+          ref: ${{ inputs.tag || github.ref }}
       - uses: actions/setup-go@v5
         with:
           go-version: '1.22'
@@ -66,7 +66,10 @@ jobs:
           fi
           case "$version" in
             v[0-9]*) ;;
-            *) echo "release tag must start with v and a digit: $version" >&2; exit 1 ;;
+            *)
+              echo "release tag must start with v and a digit: $version" >&2
+              exit 1
+              ;;
           esac
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "package_version=${version#v}" >> "$GITHUB_OUTPUT"
@@ -80,7 +83,8 @@ jobs:
           BIN=1panel-cli
           if [ "$GOOS" = "windows" ]; then BIN=1panel-cli.exe; fi
           mkdir -p dist
-          go build -trimpath -ldflags="-s -w -X main.version=$VERSION" -o "dist/$BIN" .
+          ldflags="-s -w -X main.version=$VERSION"
+          go build -trimpath -ldflags="$ldflags" -o "dist/$BIN" .
           cd dist
           ARCHIVE="1panel-cli_${VERSION}_${GOOS}_${GOARCH}"
           if [ "$GOOS" = "windows" ]; then
@@ -93,9 +97,10 @@ jobs:
         env:
           NFPM_VERSION: 2.47.0
         run: |
+          base_url="https://github.com/goreleaser/nfpm/releases/download"
+          package="nfpm_${NFPM_VERSION}_amd64.deb"
           curl --fail --location --retry 3 --retry-all-errors \
-            "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_amd64.deb" \
-            --output nfpm.deb
+            "$base_url/v${NFPM_VERSION}/$package" --output nfpm.deb
           sudo dpkg --install nfpm.deb
       - name: Build Debian package
         if: matrix.goos == 'linux'
@@ -107,6 +112,13 @@ jobs:
             --config packaging/nfpm.yaml \
             --packager deb \
             --target "1panel-cli_${VERSION}_${ARCH}.deb"
+      - name: Upload Debian package for APT publication
+        if: matrix.goos == 'linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: apt-package-${{ matrix.goarch }}
+          path: 1panel-cli_*.deb
+          if-no-files-found: error
       - name: Upload to release
         uses: softprops/action-gh-release@v2
         with:
@@ -136,7 +148,10 @@ jobs:
           fi
           case "$version" in
             v[0-9]*) echo "version=$version" >> "$GITHUB_OUTPUT" ;;
-            *) echo "release tag must start with v and a digit: $version" >&2; exit 1 ;;
+            *)
+              echo "release tag must start with v and a digit: $version" >&2
+              exit 1
+              ;;
           esac
       - uses: actions/checkout@v4
         with:
@@ -144,15 +159,13 @@ jobs:
       - name: Install aptly
         run: sudo apt-get update && sudo apt-get install --yes aptly
       - name: Download Linux packages
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.ver.outputs.version }}
+        uses: actions/download-artifact@v4
+        with:
+          pattern: apt-package-*
+          path: packages
+          merge-multiple: true
+      - name: Verify Linux packages
         run: |
-          mkdir packages
-          gh release download "$TAG" \
-            --repo "${{ github.repository }}" \
-            --pattern '1panel-cli_*_linux_*.deb' \
-            --dir packages
           test -n "$(find packages -maxdepth 1 -name '*.deb' -print -quit)"
       - name: Import signing key
         env:
@@ -161,18 +174,23 @@ jobs:
           APT_GPG_PASSPHRASE: ${{ secrets.APT_GPG_PASSPHRASE }}
         run: |
           set -euo pipefail
-          for secret in APT_GPG_PRIVATE_KEY APT_GPG_KEY_ID APT_GPG_PASSPHRASE; do
+          secrets=(APT_GPG_PRIVATE_KEY APT_GPG_KEY_ID APT_GPG_PASSPHRASE)
+          for secret in "${secrets[@]}"; do
             test -n "${!secret}" || { echo "$secret is required" >&2; exit 1; }
           done
           export GNUPGHOME="$RUNNER_TEMP/gnupg"
           mkdir -p "$GNUPGHOME"
           chmod 700 "$GNUPGHOME"
-          printf '%s' "$APT_GPG_PRIVATE_KEY" | base64 --decode | gpg --batch --import
+          printf '%s' "$APT_GPG_PRIVATE_KEY" \
+            | base64 --decode \
+            | gpg --batch --import
           printf 'allow-loopback-pinentry\n' > "$GNUPGHOME/gpg-agent.conf"
           gpgconf --kill gpg-agent
           gpg --batch --list-secret-keys "$APT_GPG_KEY_ID" >/dev/null
-          gpg --batch --yes --pinentry-mode loopback --passphrase "$APT_GPG_PASSPHRASE" \
-            --armor --export "$APT_GPG_KEY_ID" > "$RUNNER_TEMP/1panel-cli-archive-keyring.asc"
+          keyring="$RUNNER_TEMP/1panel-cli-archive-keyring.asc"
+          gpg --batch --yes --pinentry-mode loopback \
+            --passphrase "$APT_GPG_PASSPHRASE" \
+            --armor --export "$APT_GPG_KEY_ID" > "$keyring"
       - name: Build signed repository
         env:
           APT_GPG_KEY_ID: ${{ secrets.APT_GPG_KEY_ID }}
@@ -194,7 +212,8 @@ jobs:
           export APTLY_CONFIG="$APTLY_HOME.conf"
           aptly repo create -component=main -distribution=stable 1panel-cli
           aptly repo add 1panel-cli packages/*.deb
-          aptly snapshot create "1panel-cli-${{ steps.ver.outputs.version }}" from repo 1panel-cli
+          snapshot="1panel-cli-${{ steps.ver.outputs.version }}"
+          aptly snapshot create "$snapshot" from repo 1panel-cli
           aptly publish snapshot \
             -batch \
             -gpg-key="$APT_GPG_KEY_ID" \
@@ -202,8 +221,9 @@ jobs:
             -distribution=stable \
             -component=main \
             -architectures="amd64,arm64" \
-            "1panel-cli-${{ steps.ver.outputs.version }}"
-          cp "$RUNNER_TEMP/1panel-cli-archive-keyring.asc" "$APTLY_HOME/public/1panel-cli-archive-keyring.asc"
+            "$snapshot"
+          keyring="$RUNNER_TEMP/1panel-cli-archive-keyring.asc"
+          cp "$keyring" "$APTLY_HOME/public/1panel-cli-archive-keyring.asc"
       - name: Publish repository to GitHub Pages
         uses: JamesIves/github-pages-deploy-action@v4
         with:
@@ -229,14 +249,17 @@ jobs:
           fi
           case "$version" in
             v[0-9]*) echo "version=$version" >> "$GITHUB_OUTPUT" ;;
-            *) echo "release tag must start with v and a digit: $version" >&2; exit 1 ;;
+            *)
+              echo "release tag must start with v and a digit: $version" >&2
+              exit 1
+              ;;
           esac
       - name: Require tap token
         env:
           HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: |
           if [ -z "$HOMEBREW_TAP_TOKEN" ]; then
-            echo "HOMEBREW_TAP_TOKEN is required to update mengfei0053/homebrew-tap" >&2
+            echo "HOMEBREW_TAP_TOKEN is required to update the tap" >&2
             exit 1
           fi
       - name: Check out tap
@@ -250,19 +273,22 @@ jobs:
           VERSION: ${{ steps.ver.outputs.version }}
         run: |
           set -euo pipefail
-          base_url="https://github.com/mengfei0053/1panel-cli/releases/download/$VERSION"
+          release_url="https://github.com/mengfei0053/1panel-cli/releases"
+          base_url="$release_url/download/$VERSION"
           mkdir -p downloads
           for target in darwin_amd64 darwin_arm64 linux_amd64 linux_arm64; do
             archive="1panel-cli_${VERSION}_${target}.tar.gz"
             curl --fail --location --retry 3 --retry-all-errors \
               "$base_url/$archive" --output "downloads/$archive"
-            sha256sum "downloads/$archive" | awk '{print $1}' > "downloads/$target.sha256"
+            checksum=$(sha256sum "downloads/$archive" | awk '{print $1}')
+            printf '%s\n' "$checksum" > "downloads/$target.sha256"
           done
 
           formula_version="${VERSION#v}"
           cat > homebrew-tap/Formula/onepanel-cli.rb <<EOF
           class OnepanelCli < Formula
-            desc "Command-line helper for managing 1Panel Docker Compose applications"
+            desc "Command-line helper for managing 1Panel Docker Compose " +
+              "applications"
             homepage "https://github.com/mengfei0053/1panel-cli"
             version "$formula_version"
 
@@ -291,7 +317,8 @@ jobs:
             end
 
             test do
-              assert_match "1Panel command line helper", shell_output("#{bin}/1panel-cli --help")
+              output = shell_output("#{bin}/1panel-cli --help")
+              assert_match "1Panel command line helper", output
             end
           end
           EOF
@@ -306,7 +333,8 @@ jobs:
             exit 0
           fi
           git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.email \
+            "41898282+github-actions[bot]@users.noreply.github.com"
           git add Formula/onepanel-cli.rb
           git commit -m "chore: update onepanel-cli to $VERSION"
           git push origin HEAD:main
