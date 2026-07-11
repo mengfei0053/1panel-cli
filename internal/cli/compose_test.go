@@ -9,7 +9,7 @@ import (
 )
 
 func TestComposeHelpIncludesCommands(t *testing.T) {
-	cmd := NewRootCommand(t.TempDir())
+	cmd := NewRootCommand(t.TempDir(), "test")
 	cmd.SetArgs([]string{"compose", "--help"})
 	out := &bytes.Buffer{}
 	cmd.SetOut(out)
@@ -26,7 +26,7 @@ func TestComposeHelpIncludesCommands(t *testing.T) {
 }
 
 func TestComposeCommandRequiresAuth(t *testing.T) {
-	cmd := NewRootCommand(t.TempDir())
+	cmd := NewRootCommand(t.TempDir(), "test")
 	cmd.SetArgs([]string{"compose", "list"})
 	out := &bytes.Buffer{}
 	cmd.SetOut(out)
@@ -37,7 +37,7 @@ func TestComposeCommandRequiresAuth(t *testing.T) {
 }
 
 func TestRootHelpWorksWithShortFlag(t *testing.T) {
-	cmd := NewRootCommand(t.TempDir())
+	cmd := NewRootCommand(t.TempDir(), "test")
 	cmd.SetArgs([]string{"-h"})
 	out := &bytes.Buffer{}
 	cmd.SetOut(out)
@@ -56,7 +56,7 @@ func TestComposeTestReadsFile(t *testing.T) {
 		t.Fatalf("Save() error = %v", err)
 	}
 	// 这里只验证命令参数结构可被 Cobra 接受；真实 API 调用由 panel 包测试和集成验证覆盖。
-	cmd := NewRootCommand(dir)
+	cmd := NewRootCommand(dir, "test")
 	cmd.SetArgs([]string{"compose", "test", "--help"})
 	out := &bytes.Buffer{}
 	cmd.SetOut(out)

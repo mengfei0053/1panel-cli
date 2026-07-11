@@ -186,6 +186,7 @@ Tap 更新 job 中明确失败，防止发布成功但 Formula 没有同步更�
 ## 命令概览
 
 ```text
+1panel-cli --version  # 或 -v
 1panel-cli auth
 1panel-cli status
 1panel-cli compose list
@@ -195,6 +196,8 @@ Tap 更新 job 中明确失败，防止发布成功但 Formula 没有同步更�
 1panel-cli compose env
 1panel-cli compose up|start|restart|stop|down|delete
 ```
+
+使用 `1panel-cli --version` 或 `1panel-cli -v` 查看当前版本。
 
 使用以下命令查看每个子命令的完整 flag：
 
