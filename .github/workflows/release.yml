@@ -19,6 +19,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
       - uses: actions/setup-go@v5
         with:
           go-version: '1.22'
@@ -48,6 +50,8 @@ jobs:
             goarch: arm64
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
       - uses: actions/setup-go@v5
         with:
           go-version: '1.22'
@@ -60,7 +64,12 @@ jobs:
           else
             version="$GITHUB_REF_NAME"
           fi
+          case "$version" in
+            v[0-9]*) ;;
+            *) echo "release tag must start with v and a digit: $version" >&2; exit 1 ;;
+          esac
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "package_version=${version#v}" >> "$GITHUB_OUTPUT"
       - name: Build
         env:
           GOOS: ${{ matrix.goos }}
@@ -79,6 +88,25 @@ jobs:
           else
             tar -czf "../${ARCHIVE}.tar.gz" "$BIN"
           fi
+      - name: Install nFPM
+        if: matrix.goos == 'linux'
+        env:
+          NFPM_VERSION: 2.47.0
+        run: |
+          curl --fail --location --retry 3 --retry-all-errors \
+            "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_amd64.deb" \
+            --output nfpm.deb
+          sudo dpkg --install nfpm.deb
+      - name: Build Debian package
+        if: matrix.goos == 'linux'
+        env:
+          ARCH: ${{ matrix.goarch }}
+          VERSION: ${{ steps.ver.outputs.package_version }}
+        run: |
+          nfpm package \
+            --config packaging/nfpm.yaml \
+            --packager deb \
+            --target "1panel-cli_${VERSION}_${ARCH}.deb"
       - name: Upload to release
         uses: softprops/action-gh-release@v2
         with:
@@ -88,6 +116,100 @@ jobs:
           files: |
             1panel-cli_*.tar.gz
             1panel-cli_*.zip
+            1panel-cli_*.deb
+
+  publish-apt:
+    name: Publish APT repository
+    needs: release
+    runs-on: ubuntu-latest
+    concurrency:
+      group: apt-repository
+      cancel-in-progress: false
+    steps:
+      - name: Resolve version
+        id: ver
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            version="${{ inputs.tag }}"
+          else
+            version="$GITHUB_REF_NAME"
+          fi
+          case "$version" in
+            v[0-9]*) echo "version=$version" >> "$GITHUB_OUTPUT" ;;
+            *) echo "release tag must start with v and a digit: $version" >&2; exit 1 ;;
+          esac
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.ver.outputs.version }}
+      - name: Install aptly
+        run: sudo apt-get update && sudo apt-get install --yes aptly
+      - name: Download Linux packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.ver.outputs.version }}
+        run: |
+          mkdir packages
+          gh release download "$TAG" \
+            --repo "${{ github.repository }}" \
+            --pattern '1panel-cli_*_linux_*.deb' \
+            --dir packages
+          test -n "$(find packages -maxdepth 1 -name '*.deb' -print -quit)"
+      - name: Import signing key
+        env:
+          APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
+          APT_GPG_KEY_ID: ${{ secrets.APT_GPG_KEY_ID }}
+          APT_GPG_PASSPHRASE: ${{ secrets.APT_GPG_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          for secret in APT_GPG_PRIVATE_KEY APT_GPG_KEY_ID APT_GPG_PASSPHRASE; do
+            test -n "${!secret}" || { echo "$secret is required" >&2; exit 1; }
+          done
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"
+          mkdir -p "$GNUPGHOME"
+          chmod 700 "$GNUPGHOME"
+          printf '%s' "$APT_GPG_PRIVATE_KEY" | base64 --decode | gpg --batch --import
+          printf 'allow-loopback-pinentry\n' > "$GNUPGHOME/gpg-agent.conf"
+          gpgconf --kill gpg-agent
+          gpg --batch --list-secret-keys "$APT_GPG_KEY_ID" >/dev/null
+          gpg --batch --yes --pinentry-mode loopback --passphrase "$APT_GPG_PASSPHRASE" \
+            --armor --export "$APT_GPG_KEY_ID" > "$RUNNER_TEMP/1panel-cli-archive-keyring.asc"
+      - name: Build signed repository
+        env:
+          APT_GPG_KEY_ID: ${{ secrets.APT_GPG_KEY_ID }}
+          APT_GPG_PASSPHRASE: ${{ secrets.APT_GPG_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"
+          export APTLY_HOME="$RUNNER_TEMP/aptly"
+          mkdir -p "$APTLY_HOME"
+          cat > "$APTLY_HOME.conf" <<EOF
+          {
+            "rootDir": "$APTLY_HOME",
+            "downloadConcurrency": 4,
+            "gpgProvider": "gpg",
+            "gpgDisableSign": false,
+            "gpgDisableVerify": false
+          }
+          EOF
+          export APTLY_CONFIG="$APTLY_HOME.conf"
+          aptly repo create -component=main -distribution=stable 1panel-cli
+          aptly repo add 1panel-cli packages/*.deb
+          aptly snapshot create "1panel-cli-${{ steps.ver.outputs.version }}" from repo 1panel-cli
+          aptly publish snapshot \
+            -batch \
+            -gpg-key="$APT_GPG_KEY_ID" \
+            -passphrase="$APT_GPG_PASSPHRASE" \
+            -distribution=stable \
+            -component=main \
+            -architectures="amd64,arm64" \
+            "1panel-cli-${{ steps.ver.outputs.version }}"
+          cp "$RUNNER_TEMP/1panel-cli-archive-keyring.asc" "$APTLY_HOME/public/1panel-cli-archive-keyring.asc"
+      - name: Publish repository to GitHub Pages
+        uses: JamesIves/github-pages-deploy-action@v4
+        with:
+          branch: gh-pages
+          folder: ${{ runner.temp }}/aptly/public
+          clean: true
 
   update-homebrew-tap:
     name: Update Homebrew tap
