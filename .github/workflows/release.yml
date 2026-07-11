@@ -54,7 +54,13 @@ jobs:
           cache: true
       - name: Resolve version
         id: ver
-        run: echo "version=${GITHUB_REF_NAME:-${{ github.event.inputs.tag }}}" >> "$GITHUB_OUTPUT"
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            version="${{ inputs.tag }}"
+          else
+            version="$GITHUB_REF_NAME"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Build
         env:
           GOOS: ${{ matrix.goos }}
@@ -82,3 +88,103 @@ jobs:
           files: |
             1panel-cli_*.tar.gz
             1panel-cli_*.zip
+
+  update-homebrew-tap:
+    name: Update Homebrew tap
+    needs: release
+    runs-on: ubuntu-latest
+    concurrency:
+      group: homebrew-tap
+      cancel-in-progress: false
+    steps:
+      - name: Resolve version
+        id: ver
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            version="${{ inputs.tag }}"
+          else
+            version="$GITHUB_REF_NAME"
+          fi
+          case "$version" in
+            v[0-9]*) echo "version=$version" >> "$GITHUB_OUTPUT" ;;
+            *) echo "release tag must start with v and a digit: $version" >&2; exit 1 ;;
+          esac
+      - name: Require tap token
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -z "$HOMEBREW_TAP_TOKEN" ]; then
+            echo "HOMEBREW_TAP_TOKEN is required to update mengfei0053/homebrew-tap" >&2
+            exit 1
+          fi
+      - name: Check out tap
+        uses: actions/checkout@v4
+        with:
+          repository: mengfei0053/homebrew-tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: homebrew-tap
+      - name: Update formula
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          set -euo pipefail
+          base_url="https://github.com/mengfei0053/1panel-cli/releases/download/$VERSION"
+          mkdir -p downloads
+          for target in darwin_amd64 darwin_arm64 linux_amd64 linux_arm64; do
+            archive="1panel-cli_${VERSION}_${target}.tar.gz"
+            curl --fail --location --retry 3 --retry-all-errors \
+              "$base_url/$archive" --output "downloads/$archive"
+            sha256sum "downloads/$archive" | awk '{print $1}' > "downloads/$target.sha256"
+          done
+
+          formula_version="${VERSION#v}"
+          cat > homebrew-tap/Formula/onepanel-cli.rb <<EOF
+          class OnepanelCli < Formula
+            desc "Command-line helper for managing 1Panel Docker Compose applications"
+            homepage "https://github.com/mengfei0053/1panel-cli"
+            version "$formula_version"
+
+            on_macos do
+              if Hardware::CPU.arm?
+                url "$base_url/1panel-cli_${VERSION}_darwin_arm64.tar.gz"
+                sha256 "$(cat downloads/darwin_arm64.sha256)"
+              else
+                url "$base_url/1panel-cli_${VERSION}_darwin_amd64.tar.gz"
+                sha256 "$(cat downloads/darwin_amd64.sha256)"
+              end
+            end
+
+            on_linux do
+              if Hardware::CPU.arm?
+                url "$base_url/1panel-cli_${VERSION}_linux_arm64.tar.gz"
+                sha256 "$(cat downloads/linux_arm64.sha256)"
+              else
+                url "$base_url/1panel-cli_${VERSION}_linux_amd64.tar.gz"
+                sha256 "$(cat downloads/linux_amd64.sha256)"
+              end
+            end
+
+            def install
+              bin.install "1panel-cli"
+            end
+
+            test do
+              assert_match "1Panel command line helper", shell_output("#{bin}/1panel-cli --help")
+            end
+          end
+          EOF
+      - name: Commit and push formula
+        working-directory: homebrew-tap
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- Formula/onepanel-cli.rb; then
+            echo "Formula already matches $VERSION"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/onepanel-cli.rb
+          git commit -m "chore: update onepanel-cli to $VERSION"
+          git push origin HEAD:main
