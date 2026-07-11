@@ -44,12 +44,21 @@ GitHub Release 会为 Linux、macOS 和 Windows 构建 `amd64` 与 `arm64` 版�
 
 macOS 和 Linux 用户可通过维护的 Homebrew Tap 安装：
 
+首次使用第三方 Tap 时，Homebrew 可能要求显式信任。执行：
+
 ```bash
-brew tap mengfei0053/tap
+brew trust mengfei0053/tap
 brew install onepanel-cli
 ```
 
-也可以直接安装：
+如只想信任这个 Formula：
+
+```bash
+brew trust --formula mengfei0053/tap/onepanel-cli
+brew install onepanel-cli
+```
+
+也可以直接安装；若 Homebrew 要求信任，先运行上述任一 `brew trust` 命令：
 
 ```bash
 brew install mengfei0053/tap/onepanel-cli
